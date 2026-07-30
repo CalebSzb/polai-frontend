@@ -12,8 +12,7 @@ function NavigationLayout() {
         tabBarStyle: {
           backgroundColor: isDark ? '#121212' : '#ffffff',
           borderTopColor: isDark ? '#222222' : '#e0e0e0',
-          height: 60,
-          paddingBottom: 8,
+          paddingBottom: 8, // Let auto-height handle device safe areas
           paddingTop: 8,
         },
         tabBarActiveTintColor: '#0066cc',

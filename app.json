@@ -14,11 +14,20 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/logo.png",
         "backgroundColor": "#121212"
-      }
+      },
+      "package": "com.messerschmitt.mobile"
     },
     "web": {
       "output": "static",
       "favicon": "./assets/images/logo.png"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "40314a38-ee20-44c9-96f7-17e6b19ab757"
+      }
+    },
+    "plugins": [
+      "expo-web-browser"
+    ]
   }
 }

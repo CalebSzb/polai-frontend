@@ -1,6 +1,18 @@
-import React, { useState, useEffect } from 'react';
-import { StyleSheet, Text, View, ScrollView, Switch, TouchableOpacity, Alert, Image } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import {
+  StyleSheet,
+  Text,
+  View,
+  ScrollView,
+  Switch,
+  TouchableOpacity,
+  Alert,
+  Image,
+} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useFocusEffect } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
+import { useTheme } from '../context/ThemeContext';
 
 export const PREFS_KEY = '@polai_user_preferences';
 export const HISTORY_KEY = '@polai_scan_history';
@@ -40,13 +52,17 @@ export const defaultPreferences: UserPreferences = {
 };
 
 export default function SettingsScreen() {
+  const { theme: contextTheme, setTheme } = useTheme();
   const [prefs, setPrefs] = useState<UserPreferences>(defaultPreferences);
   const [history, setHistory] = useState<AnalysisResult[]>([]);
   const [expandedItem, setExpandedItem] = useState<number | null>(null);
 
-  useEffect(() => {
-    loadData();
-  }, []);
+  // Reload scan history and preferences every time the user taps on this tab
+  useFocusEffect(
+    useCallback(() => {
+      loadData();
+    }, [])
+  );
 
   const loadData = async () => {
     try {
@@ -61,9 +77,33 @@ export default function SettingsScreen() {
     }
   };
 
+  const openDonateLink = async () => {
+    const kofiUrl = 'https://ko-fi.com/polai';
+    try {
+      await WebBrowser.openBrowserAsync(kofiUrl);
+    } catch (error) {
+      Alert.alert('Error', 'Could not open donation page.');
+    }
+  };
+
+  const openPrivacyPolicy = async () => {
+    // ⬇️ REPLACE WITH YOUR ACTUAL HOSTED PRIVACY POLICY URL (e.g., GitHub Gist / Website)
+    const privacyPolicyUrl = 'https://gist.github.com/CalebSzb/eb91cb3440c3dda24db954b5fd63f110';
+    try {
+      await WebBrowser.openBrowserAsync(privacyPolicyUrl);
+    } catch (error) {
+      Alert.alert('Error', 'Could not open privacy policy.');
+    }
+  };
+
   const updatePreference = async (key: keyof UserPreferences, value: boolean) => {
     const updated = { ...prefs, [key]: value };
     setPrefs(updated);
+
+    if (key === 'isDarkMode') {
+      setTheme(value ? 'dark' : 'light');
+    }
+
     try {
       await AsyncStorage.setItem(PREFS_KEY, JSON.stringify(updated));
     } catch (err) {
@@ -81,11 +121,11 @@ export default function SettingsScreen() {
     }
   };
 
-  const theme = prefs.isDarkMode ? darkTheme : lightTheme;
+  const activeTheme = contextTheme === 'dark' ? darkTheme : lightTheme;
 
   return (
-    <ScrollView contentContainerStyle={[styles.container, { backgroundColor: theme.bg }]}>
-      {/* Brand Header with Logo */}
+    <ScrollView contentContainerStyle={[styles.container, { backgroundColor: activeTheme.bg }]}>
+      {/* Brand Header */}
       <View style={styles.headerContainer}>
         <Image
           source={require('../../assets/images/logo.png')}
@@ -93,39 +133,52 @@ export default function SettingsScreen() {
           resizeMode="contain"
         />
         <View style={{ flex: 1, justifyContent: 'center' }}>
-          <Text style={[styles.title, { color: theme.text }]}>Settings & History</Text>
-          <Text style={[styles.subtitle, { color: theme.subtext }]}>Manage your privacy boundaries and past audits</Text>
+          <Text style={[styles.title, { color: activeTheme.text }]}>Settings & History</Text>
+          <Text style={[styles.subtitle, { color: activeTheme.subtext }]}>
+            Manage privacy boundaries, donations & past audits
+          </Text>
         </View>
       </View>
 
-      {/* Appearance */}
-      <View style={[styles.card, { backgroundColor: theme.cardBg, borderColor: theme.border }]}>
-        <Text style={[styles.cardHeader, { color: theme.text }]}>Appearance</Text>
+      {/* Support / Donation Card */}
+      <View style={[styles.card, { backgroundColor: activeTheme.cardBg, borderColor: activeTheme.border }]}>
+        <Text style={[styles.cardHeader, { color: activeTheme.text }]}>Support PolAI</Text>
+        <Text style={[styles.supportSubtext, { color: activeTheme.subtext }]}>
+          PolAI is 100% free, private, and ad-free. If you find it helpful, consider supporting cloud server costs!
+        </Text>
+        <TouchableOpacity style={styles.kofiButton} onPress={openDonateLink} activeOpacity={0.85}>
+          <Text style={styles.kofiButtonText}>☕ Buy Me a Coffee on Ko-fi</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Appearance Card */}
+      <View style={[styles.card, { backgroundColor: activeTheme.cardBg, borderColor: activeTheme.border }]}>
+        <Text style={[styles.cardHeader, { color: activeTheme.text }]}>Appearance</Text>
         <ToggleRow
           label="Dark Mode"
-          value={prefs.isDarkMode}
+          value={contextTheme === 'dark'}
           onChange={(v) => updatePreference('isDarkMode', v)}
-          theme={theme}
+          theme={activeTheme}
         />
       </View>
 
       {/* Default Privacy Boundaries */}
-      <View style={[styles.card, { backgroundColor: theme.cardBg, borderColor: theme.border }]}>
-        <Text style={[styles.cardHeader, { color: theme.text }]}>Default Privacy Boundaries</Text>
-        <ToggleRow label="Block Data Sharing & Selling" value={prefs.blockDataSharing} onChange={(v) => updatePreference('blockDataSharing', v)} theme={theme} />
-        <ToggleRow label="Block Location Tracking (GPS/IP)" value={prefs.blockLocationTracking} onChange={(v) => updatePreference('blockLocationTracking', v)} theme={theme} />
-        <ToggleRow label="Block AI Model Training on Content" value={prefs.blockAiTraining} onChange={(v) => updatePreference('blockAiTraining', v)} theme={theme} />
-        <ToggleRow label="Block Biometrics / Facial Scans" value={prefs.blockBiometrics} onChange={(v) => updatePreference('blockBiometrics', v)} theme={theme} />
-        <ToggleRow label="Block Targeted Ad Identifiers (IDFA)" value={prefs.blockAdIdentifiers} onChange={(v) => updatePreference('blockAdIdentifiers', v)} theme={theme} />
-        <ToggleRow label="Block Indefinite Data Retention" value={prefs.blockIndefiniteRetention} onChange={(v) => updatePreference('blockIndefiniteRetention', v)} theme={theme} />
-        <ToggleRow label="Block Clipboard / Sensor Access" value={prefs.blockClipboardAccess} onChange={(v) => updatePreference('blockClipboardAccess', v)} theme={theme} />
-        <ToggleRow label="Block Contact List Syncing" value={prefs.blockContactSync} onChange={(v) => updatePreference('blockContactSync', v)} theme={theme} />
+      <View style={[styles.card, { backgroundColor: activeTheme.cardBg, borderColor: activeTheme.border }]}>
+        <Text style={[styles.cardHeader, { color: activeTheme.text }]}>Default Privacy Boundaries</Text>
+        <ToggleRow label="Block Data Sharing & Selling" value={prefs.blockDataSharing} onChange={(v) => updatePreference('blockDataSharing', v)} theme={activeTheme} />
+        <ToggleRow label="Block Location Tracking (GPS/IP)" value={prefs.blockLocationTracking} onChange={(v) => updatePreference('blockLocationTracking', v)} theme={activeTheme} />
+        <ToggleRow label="Block AI Model Training on Content" value={prefs.blockAiTraining} onChange={(v) => updatePreference('blockAiTraining', v)} theme={activeTheme} />
+        <ToggleRow label="Block Biometrics / Facial Scans" value={prefs.blockBiometrics} onChange={(v) => updatePreference('blockBiometrics', v)} theme={activeTheme} />
+        <ToggleRow label="Block Targeted Ad Identifiers (IDFA)" value={prefs.blockAdIdentifiers} onChange={(v) => updatePreference('blockAdIdentifiers', v)} theme={activeTheme} />
+        <ToggleRow label="Block Indefinite Data Retention" value={prefs.blockIndefiniteRetention} onChange={(v) => updatePreference('blockIndefiniteRetention', v)} theme={activeTheme} />
+        <ToggleRow label="Block Clipboard / Sensor Access" value={prefs.blockClipboardAccess} onChange={(v) => updatePreference('blockClipboardAccess', v)} theme={activeTheme} />
+        <ToggleRow label="Block Contact List Syncing" value={prefs.blockContactSync} onChange={(v) => updatePreference('blockContactSync', v)} theme={activeTheme} />
       </View>
 
       {/* Scan History Section */}
-      <View style={[styles.card, { backgroundColor: theme.cardBg, borderColor: theme.border }]}>
+      <View style={[styles.card, { backgroundColor: activeTheme.cardBg, borderColor: activeTheme.border }]}>
         <View style={styles.historyHeaderRow}>
-          <Text style={[styles.cardHeader, { color: theme.text, marginBottom: 0 }]}>Scan History</Text>
+          <Text style={[styles.cardHeader, { color: activeTheme.text, marginBottom: 0 }]}>Scan History</Text>
           {history.length > 0 && (
             <TouchableOpacity onPress={clearAllHistory}>
               <Text style={{ color: '#ef5350', fontSize: 13, fontWeight: 'bold' }}>Clear All</Text>
@@ -134,22 +187,22 @@ export default function SettingsScreen() {
         </View>
 
         {history.length === 0 ? (
-          <Text style={[styles.emptyText, { color: theme.subtext }]}>No past scans stored yet.</Text>
+          <Text style={[styles.emptyText, { color: activeTheme.subtext }]}>No past scans stored yet.</Text>
         ) : (
           history.map((item, idx) => (
             <TouchableOpacity
               key={idx}
-              style={[styles.historyRow, { borderBottomColor: theme.border }]}
+              style={[styles.historyRow, { borderBottomColor: activeTheme.border }]}
               onPress={() => setExpandedItem(expandedItem === idx ? null : idx)}
               activeOpacity={0.7}
             >
               <View style={styles.historyMainContent}>
                 <View style={{ flex: 1, paddingRight: 8 }}>
-                  <Text style={[styles.historyAppName, { color: theme.text }]} numberOfLines={1}>
+                  <Text style={[styles.historyAppName, { color: activeTheme.text }]} numberOfLines={1}>
                     {item.appName}
                   </Text>
                   {item.scannedAt && (
-                    <Text style={{ color: theme.subtext, fontSize: 11, marginTop: 2 }}>
+                    <Text style={{ color: activeTheme.subtext, fontSize: 11, marginTop: 2 }}>
                       Scanned at {item.scannedAt}
                     </Text>
                   )}
@@ -163,8 +216,8 @@ export default function SettingsScreen() {
               {/* Expandable Details */}
               {expandedItem === idx && (
                 <View style={styles.historyDetails}>
-                  <Text style={[styles.historySummary, { color: theme.subtext }]}>{item.summary}</Text>
-                  {item.violations.length > 0 && (
+                  <Text style={[styles.historySummary, { color: activeTheme.subtext }]}>{item.summary}</Text>
+                  {item.violations && item.violations.length > 0 && (
                     <View style={{ marginTop: 8 }}>
                       <Text style={{ color: '#ef5350', fontSize: 12, fontWeight: 'bold' }}>Violations:</Text>
                       {item.violations.map((v, i) => (
@@ -177,6 +230,20 @@ export default function SettingsScreen() {
             </TouchableOpacity>
           ))
         )}
+      </View>
+
+      {/* About & Legal Card */}
+      <View style={[styles.card, { backgroundColor: activeTheme.cardBg, borderColor: activeTheme.border }]}>
+        <Text style={[styles.cardHeader, { color: activeTheme.text }]}>About & Legal</Text>
+        <TouchableOpacity
+          style={[styles.outlineButton, { borderColor: activeTheme.border }]}
+          onPress={openPrivacyPolicy}
+          activeOpacity={0.7}
+        >
+          <Text style={[styles.outlineButtonText, { color: activeTheme.text }]}>
+            📜 View PolAI Privacy Policy
+          </Text>
+        </TouchableOpacity>
       </View>
     </ScrollView>
   );
@@ -204,6 +271,11 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 12, marginTop: 1 },
   card: { width: '100%', maxWidth: 500, borderRadius: 12, padding: 16, marginBottom: 16, borderWidth: 1 },
   cardHeader: { fontSize: 16, fontWeight: 'bold', marginBottom: 12 },
+  supportSubtext: { fontSize: 13, lineHeight: 18, marginBottom: 14 },
+  kofiButton: { backgroundColor: '#FF5E5B', paddingVertical: 12, paddingHorizontal: 16, borderRadius: 8, alignItems: 'center' },
+  kofiButtonText: { color: '#FFFFFF', fontWeight: 'bold', fontSize: 14 },
+  outlineButton: { borderWidth: 1, borderRadius: 8, paddingVertical: 12, paddingHorizontal: 16, alignItems: 'center' },
+  outlineButtonText: { fontSize: 14, fontWeight: '600' },
   toggleRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1 },
   toggleLabel: { fontSize: 14, flex: 1, paddingRight: 10 },
   historyHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
