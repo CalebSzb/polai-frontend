@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as WebBrowser from 'expo-web-browser';
 import { useTheme } from '../context/ThemeContext';
 
@@ -53,11 +54,11 @@ export const defaultPreferences: UserPreferences = {
 
 export default function SettingsScreen() {
   const { theme: contextTheme, setTheme } = useTheme();
+  const insets = useSafeAreaInsets();
   const [prefs, setPrefs] = useState<UserPreferences>(defaultPreferences);
   const [history, setHistory] = useState<AnalysisResult[]>([]);
   const [expandedItem, setExpandedItem] = useState<number | null>(null);
 
-  // Reload scan history and preferences every time the user taps on this tab
   useFocusEffect(
     useCallback(() => {
       loadData();
@@ -87,7 +88,6 @@ export default function SettingsScreen() {
   };
 
   const openPrivacyPolicy = async () => {
-    // ⬇️ REPLACE WITH YOUR ACTUAL HOSTED PRIVACY POLICY URL (e.g., GitHub Gist / Website)
     const privacyPolicyUrl = 'https://gist.github.com/CalebSzb/eb91cb3440c3dda24db954b5fd63f110';
     try {
       await WebBrowser.openBrowserAsync(privacyPolicyUrl);
@@ -124,7 +124,15 @@ export default function SettingsScreen() {
   const activeTheme = contextTheme === 'dark' ? darkTheme : lightTheme;
 
   return (
-    <ScrollView contentContainerStyle={[styles.container, { backgroundColor: activeTheme.bg }]}>
+    <ScrollView
+      contentContainerStyle={[
+        styles.container,
+        {
+          backgroundColor: activeTheme.bg,
+          paddingTop: Math.max(insets.top + 10, 20),
+        },
+      ]}
+    >
       {/* Brand Header */}
       <View style={styles.headerContainer}>
         <Image

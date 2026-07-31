@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import {
   PREFS_KEY,
@@ -32,6 +33,7 @@ const BACKEND_URL = 'https://polai-backend-wghi.onrender.com';
 
 export default function HomeScreen() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const isDark = theme === 'dark';
 
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -45,7 +47,6 @@ export default function HomeScreen() {
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [userPrefs, setUserPrefs] = useState<UserPreferences>(defaultPreferences);
 
-  // Reload user privacy boundary preferences whenever this screen comes into focus
   useFocusEffect(
     useCallback(() => {
       loadPreferences();
@@ -79,7 +80,6 @@ export default function HomeScreen() {
     }
   };
 
-  // Debounced iTunes Search
   useEffect(() => {
     if (searchQuery.trim().length < 2) {
       setSearchResults([]);
@@ -142,7 +142,8 @@ export default function HomeScreen() {
           url: urlToScan,
         };
         setResult(auditWithMeta);
-        saveToHistory(auditWithMeta);
+        // Await history save so AsyncStorage updates immediately
+        await saveToHistory(auditWithMeta);
       } else {
         setErrorMsg(data.error || 'Something went wrong.');
       }
@@ -157,10 +158,16 @@ export default function HomeScreen() {
 
   return (
     <ScrollView
-      contentContainerStyle={[styles.container, { backgroundColor: activeTheme.bg }]}
+      contentContainerStyle={[
+        styles.container,
+        {
+          backgroundColor: activeTheme.bg,
+          paddingTop: Math.max(insets.top + 10, 20),
+        },
+      ]}
       keyboardShouldPersistTaps="handled"
     >
-      {/* Brand Header with Logo */}
+      {/* Brand Header */}
       <View style={styles.topHeader}>
         <Image
           source={require('../../assets/images/logo.png')}
@@ -308,7 +315,7 @@ const darkTheme = { bg: '#121212', cardBg: '#1e1e1e', text: '#ffffff', subtext: 
 
 const styles = StyleSheet.create({
   container: { padding: 20, flexGrow: 1, alignItems: 'center' },
-  topHeader: { width: '100%', maxWidth: 500, flexDirection: 'row', alignItems: 'center', marginBottom: 20, marginTop: 20 },
+  topHeader: { width: '100%', maxWidth: 500, flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
   headerLogo: { width: 44, height: 44, marginRight: 12, borderRadius: 8 },
   headerTitleContainer: { flex: 1, justifyContent: 'center' },
   title: { fontSize: 26, fontWeight: 'bold', lineHeight: 30 },
