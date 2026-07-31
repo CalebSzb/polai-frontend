@@ -12,7 +12,6 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useTheme } from '../context/ThemeContext';
 import {
   PREFS_KEY,
   HISTORY_KEY,
@@ -32,9 +31,7 @@ interface AppSearchResult {
 const BACKEND_URL = 'https://polai-backend-wghi.onrender.com';
 
 export default function HomeScreen() {
-  const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const isDark = theme === 'dark';
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [searchResults, setSearchResults] = useState<AppSearchResult[]>([]);
@@ -142,7 +139,6 @@ export default function HomeScreen() {
           url: urlToScan,
         };
         setResult(auditWithMeta);
-        // Await history save so AsyncStorage updates immediately
         await saveToHistory(auditWithMeta);
       } else {
         setErrorMsg(data.error || 'Something went wrong.');
@@ -154,14 +150,11 @@ export default function HomeScreen() {
     }
   };
 
-  const activeTheme = isDark ? darkTheme : lightTheme;
-
   return (
     <ScrollView
       contentContainerStyle={[
         styles.container,
         {
-          backgroundColor: activeTheme.bg,
           paddingTop: Math.max(insets.top + 10, 20),
         },
       ]}
@@ -175,10 +168,8 @@ export default function HomeScreen() {
           resizeMode="contain"
         />
         <View style={styles.headerTitleContainer}>
-          <Text style={[styles.title, { color: activeTheme.text }]}>PolAI</Text>
-          <Text style={[styles.subtitle, { color: activeTheme.subtext }]}>
-            Automated Privacy Auditor
-          </Text>
+          <Text style={styles.title}>PolAI</Text>
+          <Text style={styles.subtitle}>Automated Privacy Auditor</Text>
         </View>
       </View>
 
@@ -186,16 +177,9 @@ export default function HomeScreen() {
       <View style={styles.searchSection}>
         <View style={styles.inputContainer}>
           <TextInput
-            style={[
-              styles.input,
-              {
-                backgroundColor: activeTheme.cardBg,
-                color: activeTheme.text,
-                borderColor: activeTheme.border,
-              },
-            ]}
+            style={styles.input}
             placeholder="Search app (e.g., Spotify, TikTok) or paste URL..."
-            placeholderTextColor={activeTheme.subtext}
+            placeholderTextColor="#b0b0b0"
             value={searchQuery}
             onChangeText={(text) => {
               setSearchQuery(text);
@@ -211,31 +195,26 @@ export default function HomeScreen() {
         {isSearching && (
           <View style={styles.searchingIndicator}>
             <ActivityIndicator size="small" color="#0066cc" />
-            <Text style={{ color: activeTheme.subtext, marginLeft: 8, fontSize: 12 }}>
+            <Text style={{ color: '#b0b0b0', marginLeft: 8, fontSize: 12 }}>
               Searching App Store...
             </Text>
           </View>
         )}
 
         {showDropdown && searchResults.length > 0 && (
-          <View
-            style={[
-              styles.dropdown,
-              { backgroundColor: activeTheme.cardBg, borderColor: activeTheme.border },
-            ]}
-          >
+          <View style={styles.dropdown}>
             {searchResults.map((item) => (
               <TouchableOpacity
                 key={item.id}
-                style={[styles.dropdownItem, { borderBottomColor: activeTheme.border }]}
+                style={styles.dropdownItem}
                 onPress={() => selectApp(item)}
               >
                 <Image source={{ uri: item.icon }} style={styles.appIcon} />
                 <View style={{ flex: 1, justifyContent: 'center' }}>
-                  <Text style={[styles.appNameText, { color: activeTheme.text }]} numberOfLines={1}>
+                  <Text style={styles.appNameText} numberOfLines={1}>
                     {item.name}
                   </Text>
-                  <Text style={{ color: activeTheme.subtext, fontSize: 12 }} numberOfLines={1}>
+                  <Text style={{ color: '#b0b0b0', fontSize: 12 }} numberOfLines={1}>
                     {item.developer}
                   </Text>
                 </View>
@@ -249,19 +228,14 @@ export default function HomeScreen() {
 
       {/* Audit Card Result */}
       {result && (
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: activeTheme.cardBg, borderColor: activeTheme.border },
-          ]}
-        >
+        <View style={styles.card}>
           <View style={styles.cardHeader}>
             <View style={{ flex: 1, paddingRight: 8 }}>
-              <Text style={[styles.appName, { color: activeTheme.text }]} numberOfLines={2}>
+              <Text style={styles.appName} numberOfLines={2}>
                 {result.appName}
               </Text>
               {result.scannedAt && (
-                <Text style={{ color: activeTheme.subtext, fontSize: 11, marginTop: 2 }}>
+                <Text style={{ color: '#b0b0b0', fontSize: 11, marginTop: 2 }}>
                   Scanned at {result.scannedAt}
                 </Text>
               )}
@@ -276,8 +250,8 @@ export default function HomeScreen() {
             </View>
           </View>
 
-          <Text style={[styles.sectionTitle, { color: activeTheme.text }]}>Summary</Text>
-          <Text style={[styles.bodyText, { color: activeTheme.subtext }]}>{result.summary}</Text>
+          <Text style={styles.sectionTitle}>Summary</Text>
+          <Text style={styles.bodyText}>{result.summary}</Text>
 
           {result.violations && result.violations.length > 0 && (
             <>
@@ -294,11 +268,9 @@ export default function HomeScreen() {
 
           {result.rawRedFlags && result.rawRedFlags.length > 0 && (
             <>
-              <Text style={[styles.sectionTitle, { color: activeTheme.text }]}>
-                All Policy Flags Found
-              </Text>
+              <Text style={styles.sectionTitle}>All Policy Flags Found</Text>
               {result.rawRedFlags.map((flag, index) => (
-                <Text key={index} style={[styles.flagItem, { color: activeTheme.subtext }]}>
+                <Text key={index} style={styles.flagItem}>
                   • {flag}
                 </Text>
               ))}
@@ -310,34 +282,61 @@ export default function HomeScreen() {
   );
 }
 
-const lightTheme = { bg: '#f8f9fa', cardBg: '#ffffff', text: '#1a1a1a', subtext: '#555555', border: '#e0e0e0' };
-const darkTheme = { bg: '#121212', cardBg: '#1e1e1e', text: '#ffffff', subtext: '#b0b0b0', border: '#333333' };
-
 const styles = StyleSheet.create({
-  container: { padding: 20, flexGrow: 1, alignItems: 'center' },
+  container: { padding: 20, flexGrow: 1, alignItems: 'center', backgroundColor: '#121212' },
   topHeader: { width: '100%', maxWidth: 500, flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
   headerLogo: { width: 44, height: 44, marginRight: 12, borderRadius: 8 },
   headerTitleContainer: { flex: 1, justifyContent: 'center' },
-  title: { fontSize: 26, fontWeight: 'bold', lineHeight: 30 },
-  subtitle: { fontSize: 12, marginTop: 1 },
+  title: { fontSize: 26, fontWeight: 'bold', lineHeight: 30, color: '#ffffff' },
+  subtitle: { fontSize: 12, marginTop: 1, color: '#b0b0b0' },
   searchSection: { width: '100%', maxWidth: 500, position: 'relative', zIndex: 10, marginBottom: 20 },
   inputContainer: { flexDirection: 'row', width: '100%' },
-  input: { flex: 1, height: 48, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, fontSize: 14 },
+  input: {
+    flex: 1,
+    height: 48,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    fontSize: 14,
+    backgroundColor: '#1e1e1e',
+    color: '#ffffff',
+    borderColor: '#333333',
+  },
   button: { backgroundColor: '#0066cc', paddingHorizontal: 20, justifyContent: 'center', borderRadius: 8, marginLeft: 8 },
   buttonText: { color: '#fff', fontWeight: 'bold' },
   searchingIndicator: { flexDirection: 'row', alignItems: 'center', marginTop: 8 },
-  dropdown: { position: 'absolute', top: 52, left: 0, right: 0, borderRadius: 8, borderWidth: 1, zIndex: 100, elevation: 5, overflow: 'hidden' },
-  dropdownItem: { flexDirection: 'row', alignItems: 'center', padding: 10, borderBottomWidth: 1 },
+  dropdown: {
+    position: 'absolute',
+    top: 52,
+    left: 0,
+    right: 0,
+    borderRadius: 8,
+    borderWidth: 1,
+    zIndex: 100,
+    elevation: 5,
+    overflow: 'hidden',
+    backgroundColor: '#1e1e1e',
+    borderColor: '#333333',
+  },
+  dropdownItem: { flexDirection: 'row', alignItems: 'center', padding: 10, borderBottomWidth: 1, borderBottomColor: '#333333' },
   appIcon: { width: 36, height: 36, borderRadius: 8, marginRight: 12 },
-  appNameText: { fontWeight: 'bold', fontSize: 14 },
+  appNameText: { fontWeight: 'bold', fontSize: 14, color: '#ffffff' },
   error: { color: '#ef5350', marginBottom: 16, width: '100%', maxWidth: 500, textAlign: 'center' },
-  card: { width: '100%', maxWidth: 500, borderRadius: 12, padding: 20, borderWidth: 1 },
+  card: {
+    width: '100%',
+    maxWidth: 500,
+    borderRadius: 12,
+    padding: 20,
+    borderWidth: 1,
+    backgroundColor: '#1e1e1e',
+    borderColor: '#333333',
+  },
   cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 },
-  appName: { fontSize: 20, fontWeight: 'bold' },
+  appName: { fontSize: 20, fontWeight: 'bold', color: '#ffffff' },
   scoreBadge: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 16, alignSelf: 'flex-start' },
   scoreText: { color: '#fff', fontWeight: 'bold', fontSize: 12 },
-  sectionTitle: { fontSize: 15, fontWeight: 'bold', marginTop: 14, marginBottom: 6 },
-  bodyText: { fontSize: 14, lineHeight: 20 },
+  sectionTitle: { fontSize: 15, fontWeight: 'bold', marginTop: 14, marginBottom: 6, color: '#ffffff' },
+  bodyText: { fontSize: 14, lineHeight: 20, color: '#b0b0b0' },
   violationItem: { fontSize: 13, color: '#ef5350', fontWeight: '600', marginTop: 4, lineHeight: 18 },
-  flagItem: { fontSize: 13, marginTop: 4, lineHeight: 18 },
+  flagItem: { fontSize: 13, marginTop: 4, lineHeight: 18, color: '#b0b0b0' },
 });
