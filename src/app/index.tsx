@@ -12,6 +12,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ScoreRing } from '../components/ScoreRing';
 import {
   PREFS_KEY,
   HISTORY_KEY,
@@ -229,25 +230,21 @@ export default function HomeScreen() {
       {/* Audit Card Result */}
       {result && (
         <View style={styles.card}>
-          <View style={styles.cardHeader}>
-            <View style={{ flex: 1, paddingRight: 8 }}>
+          {/* Card Top Header Row with Circular Score Ring */}
+          <View style={styles.cardHeaderRow}>
+            <View style={{ flex: 1, paddingRight: 12 }}>
               <Text style={styles.appName} numberOfLines={2}>
                 {result.appName}
               </Text>
               {result.scannedAt && (
-                <Text style={{ color: '#b0b0b0', fontSize: 11, marginTop: 2 }}>
+                <Text style={{ color: '#b0b0b0', fontSize: 11, marginTop: 4 }}>
                   Scanned at {result.scannedAt}
                 </Text>
               )}
             </View>
-            <View
-              style={[
-                styles.scoreBadge,
-                { backgroundColor: result.privacyScore >= 70 ? '#2e7d32' : '#c62828' },
-              ]}
-            >
-              <Text style={styles.scoreText}>{result.privacyScore}/100 Match</Text>
-            </View>
+
+            {/* Circular Gauge Component */}
+            <ScoreRing score={result.privacyScore} size={90} strokeWidth={8} />
           </View>
 
           <Text style={styles.sectionTitle}>Summary</Text>
@@ -331,10 +328,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#1e1e1e',
     borderColor: '#333333',
   },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#333333',
+  },
   appName: { fontSize: 20, fontWeight: 'bold', color: '#ffffff' },
-  scoreBadge: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 16, alignSelf: 'flex-start' },
-  scoreText: { color: '#fff', fontWeight: 'bold', fontSize: 12 },
   sectionTitle: { fontSize: 15, fontWeight: 'bold', marginTop: 14, marginBottom: 6, color: '#ffffff' },
   bodyText: { fontSize: 14, lineHeight: 20, color: '#b0b0b0' },
   violationItem: { fontSize: 13, color: '#ef5350', fontWeight: '600', marginTop: 4, lineHeight: 18 },
