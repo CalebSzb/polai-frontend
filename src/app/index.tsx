@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   StyleSheet,
   Text,
@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   ScrollView,
   Image,
+  Share,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from 'expo-router';
@@ -45,6 +46,9 @@ export default function HomeScreen() {
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [userPrefs, setUserPrefs] = useState<UserPreferences>(defaultPreferences);
 
+  // Ref flag to suppress search effect when user selects an app from dropdown
+  const isSelectingRef = useRef<boolean>(false);
+
   useFocusEffect(
     useCallback(() => {
       loadPreferences();
@@ -79,6 +83,12 @@ export default function HomeScreen() {
   };
 
   useEffect(() => {
+    // If user clicked a dropdown item, skip auto-search
+    if (isSelectingRef.current) {
+      isSelectingRef.current = false;
+      return;
+    }
+
     if (searchQuery.trim().length < 2) {
       setSearchResults([]);
       setShowDropdown(false);
@@ -86,11 +96,13 @@ export default function HomeScreen() {
     }
 
     const timer = setTimeout(async () => {
+      if (isSelectingRef.current) return;
+
       setIsSearching(true);
       try {
         const response = await fetch(`${BACKEND_URL}/api/search?q=${encodeURIComponent(searchQuery)}`);
         const data = await response.json();
-        if (Array.isArray(data)) {
+        if (Array.isArray(data) && !isSelectingRef.current) {
           setSearchResults(data);
           setShowDropdown(true);
         }
@@ -105,9 +117,11 @@ export default function HomeScreen() {
   }, [searchQuery]);
 
   const selectApp = (app: AppSearchResult) => {
+    isSelectingRef.current = true;
     setSearchQuery(app.name);
     setSelectedUrl(app.privacyUrl);
     setShowDropdown(false);
+    setSearchResults([]);
     analyzePolicy(app.privacyUrl);
   };
 
@@ -151,6 +165,25 @@ export default function HomeScreen() {
     }
   };
 
+  const handleShare = async () => {
+    if (!result) return;
+
+    const violationsList = result.violations && result.violations.length > 0
+      ? `\n\n🚨 Violations:\n${result.violations.map((v) => `• ${v}`).join('\n')}`
+      : '';
+
+    const shareMessage = `🛡️ PolAI Privacy Audit for ${result.appName}\nScore: ${result.privacyScore}/100\n\nSummary:\n${result.summary}${violationsList}\n\nAudited with PolAI`;
+
+    try {
+      await Share.share({
+        message: shareMessage,
+        title: `PolAI Audit: ${result.appName}`,
+      });
+    } catch (err) {
+      console.error('Sharing failed:', err);
+    }
+  };
+
   return (
     <ScrollView
       contentContainerStyle={[
@@ -183,6 +216,7 @@ export default function HomeScreen() {
             placeholderTextColor="#b0b0b0"
             value={searchQuery}
             onChangeText={(text) => {
+              isSelectingRef.current = false;
               setSearchQuery(text);
               setSelectedUrl(text);
             }}
@@ -230,7 +264,6 @@ export default function HomeScreen() {
       {/* Audit Card Result */}
       {result && (
         <View style={styles.card}>
-          {/* Card Top Header Row with Circular Score Ring */}
           <View style={styles.cardHeaderRow}>
             <View style={{ flex: 1, paddingRight: 12 }}>
               <Text style={styles.appName} numberOfLines={2}>
@@ -243,7 +276,6 @@ export default function HomeScreen() {
               )}
             </View>
 
-            {/* Circular Gauge Component */}
             <ScoreRing score={result.privacyScore} size={90} strokeWidth={8} />
           </View>
 
@@ -273,8 +305,19 @@ export default function HomeScreen() {
               ))}
             </>
           )}
+
+          <TouchableOpacity style={styles.shareButton} onPress={handleShare} activeOpacity={0.8}>
+            <Text style={styles.shareButtonText}>📤 Share Audit Report</Text>
+          </TouchableOpacity>
         </View>
       )}
+
+      {/* AI Disclaimer Box */}
+      <View style={styles.disclaimerContainer}>
+        <Text style={styles.disclaimerText}>
+          ⚠️ <Text style={{ fontWeight: 'bold' }}>AI Disclaimer:</Text> PolAI uses artificial intelligence to analyze privacy documents. Summaries and scores are generated automatically and may contain inaccuracies. Please review official privacy policies directly for full legal terms.
+        </Text>
+      </View>
     </ScrollView>
   );
 }
@@ -327,6 +370,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     backgroundColor: '#1e1e1e',
     borderColor: '#333333',
+    marginBottom: 20,
   },
   cardHeaderRow: {
     flexDirection: 'row',
@@ -342,4 +386,35 @@ const styles = StyleSheet.create({
   bodyText: { fontSize: 14, lineHeight: 20, color: '#b0b0b0' },
   violationItem: { fontSize: 13, color: '#ef5350', fontWeight: '600', marginTop: 4, lineHeight: 18 },
   flagItem: { fontSize: 13, marginTop: 4, lineHeight: 18, color: '#b0b0b0' },
+  shareButton: {
+    marginTop: 20,
+    backgroundColor: '#282828',
+    borderWidth: 1,
+    borderColor: '#0066cc',
+    borderRadius: 8,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  shareButtonText: {
+    color: '#0066cc',
+    fontWeight: 'bold',
+    fontSize: 14,
+  },
+  disclaimerContainer: {
+    width: '100%',
+    maxWidth: 500,
+    padding: 12,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    borderWidth: 1,
+    borderColor: '#2a2a2a',
+    marginTop: 10,
+    marginBottom: 30,
+  },
+  disclaimerText: {
+    color: '#888888',
+    fontSize: 11,
+    lineHeight: 16,
+    textAlign: 'center',
+  },
 });
