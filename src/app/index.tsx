@@ -9,6 +9,7 @@ import {
   ScrollView,
   Image,
   Share,
+  Keyboard,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from 'expo-router';
@@ -46,7 +47,6 @@ export default function HomeScreen() {
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [userPrefs, setUserPrefs] = useState<UserPreferences>(defaultPreferences);
 
-  // Ref flag to suppress search effect when user selects an app from dropdown
   const isSelectingRef = useRef<boolean>(false);
 
   useFocusEffect(
@@ -83,7 +83,6 @@ export default function HomeScreen() {
   };
 
   useEffect(() => {
-    // If user clicked a dropdown item, skip auto-search
     if (isSelectingRef.current) {
       isSelectingRef.current = false;
       return;
@@ -101,31 +100,40 @@ export default function HomeScreen() {
       setIsSearching(true);
       try {
         const response = await fetch(`${BACKEND_URL}/api/search?q=${encodeURIComponent(searchQuery)}`);
-        const data = await response.json();
-        if (Array.isArray(data) && !isSelectingRef.current) {
-          setSearchResults(data);
-          setShowDropdown(true);
+
+        if (response.ok) {
+          const data = await response.json();
+          if (Array.isArray(data) && !isSelectingRef.current) {
+            setSearchResults(data);
+            setShowDropdown(data.length > 0);
+          }
         }
       } catch (err) {
         console.error('Search error:', err);
       } finally {
         setIsSearching(false);
       }
-    }, 300);
+    }, 450);
 
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
   const selectApp = (app: AppSearchResult) => {
+    Keyboard.dismiss();
     isSelectingRef.current = true;
-    setSearchQuery(app.name);
-    setSelectedUrl(app.privacyUrl);
     setShowDropdown(false);
     setSearchResults([]);
+    setSearchQuery(app.name);
+    setSelectedUrl(app.privacyUrl);
     analyzePolicy(app.privacyUrl);
   };
 
   const analyzePolicy = async (targetUrl?: string) => {
+    Keyboard.dismiss();
+    isSelectingRef.current = true;
+    setShowDropdown(false);
+    setSearchResults([]);
+
     const urlToScan = targetUrl || selectedUrl || searchQuery;
     if (!urlToScan.trim()) return;
 
@@ -156,7 +164,7 @@ export default function HomeScreen() {
         setResult(auditWithMeta);
         await saveToHistory(auditWithMeta);
       } else {
-        setErrorMsg(data.error || 'Something went wrong.');
+        setErrorMsg(data.error || 'Something went wrong while analyzing.');
       }
     } catch (err) {
       setErrorMsg('Could not connect to PolAI backend server.');
@@ -219,10 +227,19 @@ export default function HomeScreen() {
               isSelectingRef.current = false;
               setSearchQuery(text);
               setSelectedUrl(text);
+
+              if (text.trim().length < 2) {
+                setShowDropdown(false);
+                setSearchResults([]);
+              }
             }}
             autoCapitalize="none"
           />
-          <TouchableOpacity style={styles.button} onPress={() => analyzePolicy()} disabled={loading}>
+          <TouchableOpacity
+            style={styles.button}
+            onPress={() => analyzePolicy()}
+            disabled={loading}
+          >
             {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Scan</Text>}
           </TouchableOpacity>
         </View>
@@ -236,7 +253,8 @@ export default function HomeScreen() {
           </View>
         )}
 
-        {showDropdown && searchResults.length > 0 && (
+        {/* Dropdown Box */}
+        {showDropdown && searchResults.length > 0 && !loading && (
           <View style={styles.dropdown}>
             {searchResults.map((item) => (
               <TouchableOpacity
@@ -259,10 +277,18 @@ export default function HomeScreen() {
         )}
       </View>
 
+      {/* Scanning loading indicator card */}
+      {loading && (
+        <View style={styles.loadingCard}>
+          <ActivityIndicator size="large" color="#0066cc" />
+          <Text style={styles.loadingText}>Scraping privacy policy and performing AI analysis...</Text>
+        </View>
+      )}
+
       {errorMsg ? <Text style={styles.error}>{errorMsg}</Text> : null}
 
       {/* Audit Card Result */}
-      {result && (
+      {result && !loading && (
         <View style={styles.card}>
           <View style={styles.cardHeaderRow}>
             <View style={{ flex: 1, paddingRight: 12 }}>
@@ -361,6 +387,23 @@ const styles = StyleSheet.create({
   dropdownItem: { flexDirection: 'row', alignItems: 'center', padding: 10, borderBottomWidth: 1, borderBottomColor: '#333333' },
   appIcon: { width: 36, height: 36, borderRadius: 8, marginRight: 12 },
   appNameText: { fontWeight: 'bold', fontSize: 14, color: '#ffffff' },
+  loadingCard: {
+    width: '100%',
+    maxWidth: 500,
+    padding: 30,
+    borderRadius: 12,
+    backgroundColor: '#1e1e1e',
+    alignItems: 'center',
+    marginBottom: 20,
+    borderColor: '#333333',
+    borderWidth: 1,
+  },
+  loadingText: {
+    color: '#b0b0b0',
+    marginTop: 12,
+    fontSize: 13,
+    textAlign: 'center',
+  },
   error: { color: '#ef5350', marginBottom: 16, width: '100%', maxWidth: 500, textAlign: 'center' },
   card: {
     width: '100%',
@@ -374,7 +417,7 @@ const styles = StyleSheet.create({
   },
   cardHeaderRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    justify.content: 'space-between',
     alignItems: 'center',
     marginBottom: 16,
     paddingBottom: 16,
