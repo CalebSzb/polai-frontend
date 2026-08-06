@@ -157,7 +157,7 @@ export default function HomeScreen() {
 
       if (response.ok) {
         const auditWithMeta: AnalysisResult = {
-          ...data,
+          ...data.data,
           scannedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           url: urlToScan,
         };
