@@ -13,41 +13,21 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as WebBrowser from 'expo-web-browser';
+import {
+  PREFS_KEY,
+  HISTORY_KEY,
+  PREFERENCE_ITEMS,
+  defaultPreferences,
+  UserPreferences,
+  AnalysisResult,
+  computePersonalizedScore,
+  computeViolationDetails,
+  getRiskDetails,
+  formatScanTimestamp,
+} from '../lib/privacy';
 
-export const PREFS_KEY = '@polai_user_preferences';
-export const HISTORY_KEY = '@polai_scan_history';
-
-export interface UserPreferences {
-  blockDataSharing: boolean;
-  blockLocationTracking: boolean;
-  blockAiTraining: boolean;
-  blockClipboardAccess: boolean;
-  blockBiometrics: boolean;
-  blockAdIdentifiers: boolean;
-  blockContactSync: boolean;
-  blockIndefiniteRetention: boolean;
-}
-
-export interface AnalysisResult {
-  appName: string;
-  privacyScore: number;
-  summary: string;
-  violations: string[];
-  rawRedFlags: string[];
-  scannedAt?: string;
-  url?: string;
-}
-
-export const defaultPreferences: UserPreferences = {
-  blockDataSharing: true,
-  blockLocationTracking: true,
-  blockAiTraining: true,
-  blockClipboardAccess: false,
-  blockBiometrics: true,
-  blockAdIdentifiers: true,
-  blockContactSync: false,
-  blockIndefiniteRetention: true,
-};
+export { PREFS_KEY, HISTORY_KEY, defaultPreferences };
+export type { UserPreferences, AnalysisResult };
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
@@ -67,28 +47,22 @@ export default function SettingsScreen() {
         AsyncStorage.getItem(PREFS_KEY),
         AsyncStorage.getItem(HISTORY_KEY),
       ]);
-      if (storedPrefs) setPrefs(JSON.parse(storedPrefs));
-      if (storedHistory) setHistory(JSON.parse(storedHistory));
+      if (storedPrefs) {
+        setPrefs({ ...defaultPreferences, ...JSON.parse(storedPrefs) });
+      }
+      if (storedHistory) {
+        setHistory(JSON.parse(storedHistory));
+      }
     } catch (err) {
       console.error('Failed to load settings data', err);
     }
   };
 
-  const openDonateLink = async () => {
-    const kofiUrl = 'https://ko-fi.com/polai';
+  const openExternalUrl = async (url: string, errorLabel: string) => {
     try {
-      await WebBrowser.openBrowserAsync(kofiUrl);
-    } catch (error) {
-      Alert.alert('Error', 'Could not open donation page.');
-    }
-  };
-
-  const openPrivacyPolicy = async () => {
-    const privacyPolicyUrl = 'https://gist.github.com/CalebSzb/eb91cb3440c3dda24db954b5fd63f110';
-    try {
-      await WebBrowser.openBrowserAsync(privacyPolicyUrl);
-    } catch (error) {
-      Alert.alert('Error', 'Could not open privacy policy.');
+      await WebBrowser.openBrowserAsync(url);
+    } catch {
+      Alert.alert('Error', errorLabel);
     }
   };
 
@@ -103,14 +77,27 @@ export default function SettingsScreen() {
     }
   };
 
-  const clearAllHistory = async () => {
-    try {
-      await AsyncStorage.removeItem(HISTORY_KEY);
-      setHistory([]);
-      Alert.alert('Success', 'Scan history cleared.');
-    } catch (err) {
-      Alert.alert('Error', 'Failed to clear history.');
-    }
+  const confirmClearAllHistory = () => {
+    Alert.alert(
+      'Clear Scan History',
+      'Remove all saved privacy audits from this device?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear All',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await AsyncStorage.removeItem(HISTORY_KEY);
+              setHistory([]);
+              setExpandedItem(null);
+            } catch {
+              Alert.alert('Error', 'Failed to clear history.');
+            }
+          },
+        },
+      ]
+    );
   };
 
   return (
@@ -143,7 +130,11 @@ export default function SettingsScreen() {
         <Text style={styles.supportSubtext}>
           PolAI is 100% free, private, and ad-free. If you find it helpful, consider supporting cloud server costs!
         </Text>
-        <TouchableOpacity style={styles.kofiButton} onPress={openDonateLink} activeOpacity={0.85}>
+        <TouchableOpacity
+          style={styles.kofiButton}
+          onPress={() => openExternalUrl('https://ko-fi.com/polai', 'Could not open donation page.')}
+          activeOpacity={0.85}
+        >
           <Text style={styles.kofiButtonText}>☕ Buy Me a Coffee on Ko-fi</Text>
         </TouchableOpacity>
       </View>
@@ -151,14 +142,14 @@ export default function SettingsScreen() {
       {/* Default Privacy Boundaries */}
       <View style={styles.card}>
         <Text style={styles.cardHeader}>Default Privacy Boundaries</Text>
-        <ToggleRow label="Block Data Sharing & Selling" value={prefs.blockDataSharing} onChange={(v) => updatePreference('blockDataSharing', v)} />
-        <ToggleRow label="Block Location Tracking (GPS/IP)" value={prefs.blockLocationTracking} onChange={(v) => updatePreference('blockLocationTracking', v)} />
-        <ToggleRow label="Block AI Model Training on Content" value={prefs.blockAiTraining} onChange={(v) => updatePreference('blockAiTraining', v)} />
-        <ToggleRow label="Block Biometrics / Facial Scans" value={prefs.blockBiometrics} onChange={(v) => updatePreference('blockBiometrics', v)} />
-        <ToggleRow label="Block Targeted Ad Identifiers (IDFA)" value={prefs.blockAdIdentifiers} onChange={(v) => updatePreference('blockAdIdentifiers', v)} />
-        <ToggleRow label="Block Indefinite Data Retention" value={prefs.blockIndefiniteRetention} onChange={(v) => updatePreference('blockIndefiniteRetention', v)} />
-        <ToggleRow label="Block Clipboard / Sensor Access" value={prefs.blockClipboardAccess} onChange={(v) => updatePreference('blockClipboardAccess', v)} />
-        <ToggleRow label="Block Contact List Syncing" value={prefs.blockContactSync} onChange={(v) => updatePreference('blockContactSync', v)} />
+        {PREFERENCE_ITEMS.map((item) => (
+          <ToggleRow
+            key={item.prefKey}
+            label={item.toggleLabel}
+            value={prefs[item.prefKey]}
+            onChange={(v) => updatePreference(item.prefKey, v)}
+          />
+        ))}
       </View>
 
       {/* Scan History Section */}
@@ -166,7 +157,7 @@ export default function SettingsScreen() {
         <View style={styles.historyHeaderRow}>
           <Text style={[styles.cardHeader, { marginBottom: 0 }]}>Scan History</Text>
           {history.length > 0 && (
-            <TouchableOpacity onPress={clearAllHistory}>
+            <TouchableOpacity onPress={confirmClearAllHistory}>
               <Text style={{ color: '#ef5350', fontSize: 13, fontWeight: 'bold' }}>Clear All</Text>
             </TouchableOpacity>
           )}
@@ -175,46 +166,77 @@ export default function SettingsScreen() {
         {history.length === 0 ? (
           <Text style={styles.emptyText}>No past scans stored yet.</Text>
         ) : (
-          history.map((item, idx) => (
-            <TouchableOpacity
-              key={idx}
-              style={styles.historyRow}
-              onPress={() => setExpandedItem(expandedItem === idx ? null : idx)}
-              activeOpacity={0.7}
-            >
-              <View style={styles.historyMainContent}>
-                <View style={{ flex: 1, paddingRight: 8 }}>
-                  <Text style={styles.historyAppName} numberOfLines={1}>
-                    {item.appName}
-                  </Text>
-                  {item.scannedAt && (
-                    <Text style={{ color: '#b0b0b0', fontSize: 11, marginTop: 2 }}>
-                      Scanned at {item.scannedAt}
+          history.map((item, idx) => {
+            const liveScore = computePersonalizedScore(item.facts, prefs, item.privacyScore);
+            const liveViolations = item.facts
+              ? computeViolationDetails(item.facts, prefs).map(
+                  (v) => `${v.message} (severity: ${v.severity})`
+                )
+              : item.violations || [];
+            const risk = getRiskDetails(liveScore);
+            const timestampLabel = formatScanTimestamp(item.scannedAt);
+
+            return (
+              <TouchableOpacity
+                key={`${item.appName}-${idx}`}
+                style={styles.historyRow}
+                onPress={() => setExpandedItem(expandedItem === idx ? null : idx)}
+                activeOpacity={0.7}
+              >
+                <View style={styles.historyMainContent}>
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <Text style={styles.historyAppName} numberOfLines={1}>
+                      {item.appName}
                     </Text>
-                  )}
+                    {timestampLabel ? (
+                      <Text style={{ color: '#b0b0b0', fontSize: 11, marginTop: 2 }}>
+                        Scanned {timestampLabel}
+                      </Text>
+                    ) : null}
+                  </View>
+
+                  <View style={[styles.scoreBadge, { backgroundColor: risk.badgeBg }]}>
+                    <Text style={styles.scoreText}>{liveScore}/100</Text>
+                  </View>
                 </View>
 
-                <View style={[styles.scoreBadge, { backgroundColor: item.privacyScore >= 70 ? '#2e7d32' : '#c62828' }]}>
-                  <Text style={styles.scoreText}>{item.privacyScore}/100</Text>
-                </View>
-              </View>
+                {expandedItem === idx && (
+                  <View style={styles.historyDetails}>
+                    {item.effectiveDate ? (
+                      <Text style={styles.effectiveDateText}>
+                        Policy effective: {item.effectiveDate}
+                      </Text>
+                    ) : null}
+                    <Text style={styles.historySummary}>{item.summary}</Text>
 
-              {/* Expandable Details */}
-              {expandedItem === idx && (
-                <View style={styles.historyDetails}>
-                  <Text style={styles.historySummary}>{item.summary}</Text>
-                  {item.violations && item.violations.length > 0 && (
-                    <View style={{ marginTop: 8 }}>
-                      <Text style={{ color: '#ef5350', fontSize: 12, fontWeight: 'bold' }}>Violations:</Text>
-                      {item.violations.map((v, i) => (
-                        <Text key={i} style={{ color: '#ef5350', fontSize: 12, marginTop: 2 }}>• {v}</Text>
-                      ))}
-                    </View>
-                  )}
-                </View>
-              )}
-            </TouchableOpacity>
-          ))
+                    {liveViolations.length > 0 && (
+                      <View style={{ marginTop: 8 }}>
+                        <Text style={{ color: '#ef5350', fontSize: 12, fontWeight: 'bold' }}>
+                          Violations ({liveViolations.length}):
+                        </Text>
+                        {liveViolations.map((v, i) => (
+                          <Text key={i} style={{ color: '#ef5350', fontSize: 12, marginTop: 2 }}>
+                            • {v}
+                          </Text>
+                        ))}
+                      </View>
+                    )}
+
+                    {item.sourceUrl ? (
+                      <TouchableOpacity
+                        style={styles.policyLinkButton}
+                        onPress={() =>
+                          openExternalUrl(item.sourceUrl!, 'Could not open privacy policy URL.')
+                        }
+                      >
+                        <Text style={styles.policyLinkText}>View Official Policy ↗</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                )}
+              </TouchableOpacity>
+            );
+          })
         )}
       </View>
 
@@ -223,25 +245,40 @@ export default function SettingsScreen() {
         <Text style={styles.cardHeader}>About & Legal</Text>
         <TouchableOpacity
           style={styles.outlineButton}
-          onPress={openPrivacyPolicy}
+          onPress={() =>
+            openExternalUrl(
+              'https://gist.github.com/CalebSzb/eb91cb3440c3dda24db954b5fd63f110',
+              'Could not open privacy policy.'
+            )
+          }
           activeOpacity={0.7}
         >
-          <Text style={styles.outlineButtonText}>
-            📜 View PolAI Privacy Policy
-          </Text>
+          <Text style={styles.outlineButtonText}>📜 View PolAI Privacy Policy</Text>
         </TouchableOpacity>
       </View>
     </ScrollView>
   );
 }
 
-function ToggleRow({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+function ToggleRow({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: boolean;
+  onChange: (v: boolean) => void;
+}) {
   return (
     <View style={styles.toggleRow}>
       <Text style={styles.toggleLabel} numberOfLines={2}>
         {label}
       </Text>
-      <Switch value={value} onValueChange={onChange} trackColor={{ false: '#767577', true: '#0066cc' }} />
+      <Switch
+        value={value}
+        onValueChange={onChange}
+        trackColor={{ false: '#767577', true: '#0066cc' }}
+      />
     </View>
   );
 }
@@ -275,8 +312,11 @@ const styles = StyleSheet.create({
   historyRow: { paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#333333' },
   historyMainContent: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   historyAppName: { fontSize: 15, fontWeight: 'bold', color: '#ffffff' },
-  scoreBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, minWidth: 60, alignItems: 'center' },
+  scoreBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, minWidth: 64, alignItems: 'center' },
   scoreText: { color: '#ffffff', fontWeight: 'bold', fontSize: 12 },
   historyDetails: { marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.05)' },
+  effectiveDateText: { color: '#8ab4f8', fontSize: 11, marginBottom: 4 },
   historySummary: { fontSize: 12, lineHeight: 18, color: '#b0b0b0' },
+  policyLinkButton: { marginTop: 10, alignSelf: 'flex-start' },
+  policyLinkText: { color: '#4da3ff', fontSize: 12, fontWeight: '600' },
 });

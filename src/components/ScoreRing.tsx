@@ -1,6 +1,9 @@
-import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { Animated, View, Text, StyleSheet } from 'react-native';
 import Svg, { Circle, G } from 'react-native-svg';
+import { getRiskDetails } from '../lib/privacy';
+
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 interface ScoreRingProps {
   score: number;
@@ -9,34 +12,20 @@ interface ScoreRingProps {
 }
 
 export function ScoreRing({ score, size = 100, strokeWidth = 8 }: ScoreRingProps) {
-  // SVG Geometry Math
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const clampedScore = Math.min(Math.max(score, 0), 100);
-  const strokeDashoffset = circumference - (clampedScore / 100) * circumference;
+  const targetOffset = circumference - (clampedScore / 100) * circumference;
 
-  // Dynamic Color & Risk Label logic
-  const getRiskDetails = (val: number) => {
-    if (val >= 80) {
-      return {
-        color: '#4caf50', // Emerald Green
-        label: 'PROTECTED',
-        bgColor: 'rgba(76, 175, 80, 0.15)',
-      };
-    }
-    if (val >= 50) {
-      return {
-        color: '#ff9800', // Amber / Orange
-        label: 'MODERATE RISK',
-        bgColor: 'rgba(255, 152, 0, 0.15)',
-      };
-    }
-    return {
-      color: '#f44336', // Crimson Red
-      label: 'HIGH RISK',
-      bgColor: 'rgba(244, 67, 54, 0.15)',
-    };
-  };
+  const animatedOffset = useRef(new Animated.Value(circumference)).current;
+
+  useEffect(() => {
+    Animated.timing(animatedOffset, {
+      toValue: targetOffset,
+      duration: 500,
+      useNativeDriver: false,
+    }).start();
+  }, [animatedOffset, targetOffset]);
 
   const risk = getRiskDetails(clampedScore);
 
@@ -55,7 +44,7 @@ export function ScoreRing({ score, size = 100, strokeWidth = 8 }: ScoreRingProps
               fill="transparent"
             />
             {/* Foreground Score Ring Arc */}
-            <Circle
+            <AnimatedCircle
               cx={size / 2}
               cy={size / 2}
               r={radius}
@@ -63,7 +52,7 @@ export function ScoreRing({ score, size = 100, strokeWidth = 8 }: ScoreRingProps
               strokeWidth={strokeWidth}
               fill="transparent"
               strokeDasharray={circumference}
-              strokeDashoffset={strokeDashoffset}
+              strokeDashoffset={animatedOffset}
               strokeLinecap="round"
             />
           </G>

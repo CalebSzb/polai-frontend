@@ -10,28 +10,42 @@ import {
   Image,
   Share,
   Keyboard,
+  Alert,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as WebBrowser from 'expo-web-browser';
 import { ScoreRing } from '../components/ScoreRing';
 import {
+  BACKEND_URL,
   PREFS_KEY,
   HISTORY_KEY,
   defaultPreferences,
   UserPreferences,
   AnalysisResult,
-} from './settings';
+  SeverityLevel,
+  computePersonalizedScore,
+  computeViolationDetails,
+  formatScanTimestamp,
+} from '../lib/privacy';
 
 interface AppSearchResult {
-  id: number;
+  id: number | string;
   name: string;
   developer: string;
-  icon: string;
+  icon?: string;
   privacyUrl: string;
 }
 
-const BACKEND_URL = 'https://polai-backend-wghi.onrender.com';
+const ANALYZE_TIMEOUT_MS = 45000;
+
+const SEVERITY_BADGE_COLORS: Record<SeverityLevel, { bg: string; text: string }> = {
+  high: { bg: 'rgba(244, 67, 54, 0.2)', text: '#ff6b6b' },
+  medium: { bg: 'rgba(255, 152, 0, 0.2)', text: '#ffb74d' },
+  low: { bg: 'rgba(76, 175, 80, 0.2)', text: '#81c784' },
+  none: { bg: 'rgba(158, 158, 158, 0.2)', text: '#b0b0b0' },
+};
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
@@ -43,6 +57,7 @@ export default function HomeScreen() {
 
   const [selectedUrl, setSelectedUrl] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
+  const [slowNotice, setSlowNotice] = useState<boolean>(false);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [userPrefs, setUserPrefs] = useState<UserPreferences>(defaultPreferences);
@@ -59,7 +74,7 @@ export default function HomeScreen() {
     try {
       const stored = await AsyncStorage.getItem(PREFS_KEY);
       if (stored) {
-        setUserPrefs(JSON.parse(stored));
+        setUserPrefs({ ...defaultPreferences, ...JSON.parse(stored) });
       }
     } catch (err) {
       console.error('Failed to load preferences', err);
@@ -72,7 +87,7 @@ export default function HomeScreen() {
       const existingHistory: AnalysisResult[] = storedHistory ? JSON.parse(storedHistory) : [];
 
       const filtered = existingHistory.filter(
-        (item) => item.appName.toLowerCase() !== newAudit.appName.toLowerCase()
+        (item) => (item.appName || '').toLowerCase() !== (newAudit.appName || '').toLowerCase()
       );
       const updatedHistory = [newAudit, ...filtered].slice(0, 15);
 
@@ -91,15 +106,20 @@ export default function HomeScreen() {
     if (searchQuery.trim().length < 2) {
       setSearchResults([]);
       setShowDropdown(false);
+      setIsSearching(false);
       return;
     }
 
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       if (isSelectingRef.current) return;
 
       setIsSearching(true);
       try {
-        const response = await fetch(`${BACKEND_URL}/api/search?q=${encodeURIComponent(searchQuery)}`);
+        const response = await fetch(
+          `${BACKEND_URL}/api/search?q=${encodeURIComponent(searchQuery.trim())}`,
+          { signal: controller.signal }
+        );
 
         if (response.ok) {
           const data = await response.json();
@@ -108,15 +128,31 @@ export default function HomeScreen() {
             setShowDropdown(data.length > 0);
           }
         }
-      } catch (err) {
-        console.error('Search error:', err);
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name !== 'AbortError') {
+          console.error('Search error:', err);
+        }
       } finally {
-        setIsSearching(false);
+        if (!controller.signal.aborted) {
+          setIsSearching(false);
+        }
       }
     }, 450);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [searchQuery]);
+
+  const clearInput = () => {
+    isSelectingRef.current = false;
+    setSearchQuery('');
+    setSelectedUrl('');
+    setSearchResults([]);
+    setShowDropdown(false);
+    setErrorMsg('');
+  };
 
   const selectApp = (app: AppSearchResult) => {
     Keyboard.dismiss();
@@ -134,53 +170,88 @@ export default function HomeScreen() {
     setShowDropdown(false);
     setSearchResults([]);
 
-    const urlToScan = targetUrl || selectedUrl || searchQuery;
-    if (!urlToScan.trim()) return;
+    const urlToScan = (targetUrl || selectedUrl || searchQuery).trim();
+    if (!urlToScan) return;
 
     setLoading(true);
+    setSlowNotice(false);
     setErrorMsg('');
     setResult(null);
 
     let activePrefs = userPrefs;
     try {
       const stored = await AsyncStorage.getItem(PREFS_KEY);
-      if (stored) activePrefs = JSON.parse(stored);
-    } catch (e) {}
+      if (stored) activePrefs = { ...defaultPreferences, ...JSON.parse(stored) };
+    } catch {}
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), ANALYZE_TIMEOUT_MS);
+    const slowTimerId = setTimeout(() => setSlowNotice(true), 5000);
 
     try {
       const response = await fetch(`${BACKEND_URL}/api/analyze`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: urlToScan, preferences: activePrefs }),
+        signal: controller.signal,
       });
-      const data = await response.json();
+      const payload = await response.json();
 
       if (response.ok) {
         const auditWithMeta: AnalysisResult = {
-          ...data.data,
-          scannedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          ...payload.data,
+          source: payload.source,
+          scannedAt: new Date().toISOString(),
           url: urlToScan,
         };
         setResult(auditWithMeta);
         await saveToHistory(auditWithMeta);
       } else {
-        setErrorMsg(data.error || 'Something went wrong while analyzing.');
+        setErrorMsg(payload.error || 'Something went wrong while analyzing.');
       }
-    } catch (err) {
-      setErrorMsg('Could not connect to PolAI backend server.');
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        setErrorMsg('The scan timed out. The server may be waking up or the policy page is unreachable—please try again.');
+      } else {
+        setErrorMsg('Could not connect to PolAI backend server.');
+      }
     } finally {
+      clearTimeout(timeoutId);
+      clearTimeout(slowTimerId);
       setLoading(false);
+      setSlowNotice(false);
     }
   };
+
+  const openOfficialPolicy = async (url: string) => {
+    try {
+      await WebBrowser.openBrowserAsync(url);
+    } catch {
+      Alert.alert('Error', 'Could not open the privacy policy link.');
+    }
+  };
+
+  const liveScore = result
+    ? computePersonalizedScore(result.facts, userPrefs, result.privacyScore)
+    : 0;
+  const violationDetails = result?.facts
+    ? computeViolationDetails(result.facts, userPrefs)
+    : [];
+  const fallbackViolations = !result?.facts && result?.violations ? result.violations : [];
+  const violationCount = result?.facts ? violationDetails.length : fallbackViolations.length;
 
   const handleShare = async () => {
     if (!result) return;
 
-    const violationsList = result.violations && result.violations.length > 0
-      ? `\n\n🚨 Violations:\n${result.violations.map((v) => `• ${v}`).join('\n')}`
-      : '';
+    const lines = result.facts
+      ? violationDetails.map((v) => `• ${v.message} (severity: ${v.severity})`)
+      : fallbackViolations.map((v) => `• ${v}`);
 
-    const shareMessage = `🛡️ PolAI Privacy Audit for ${result.appName}\nScore: ${result.privacyScore}/100\n\nSummary:\n${result.summary}${violationsList}\n\nAudited with PolAI`;
+    const violationsList =
+      lines.length > 0 ? `\n\n🚨 Violations:\n${lines.join('\n')}` : '';
+    const policyLink = result.sourceUrl ? `\n\nPolicy: ${result.sourceUrl}` : '';
+
+    const shareMessage = `🛡️ PolAI Privacy Audit for ${result.appName}\nScore: ${liveScore}/100\n\nSummary:\n${result.summary}${violationsList}${policyLink}\n\nAudited with PolAI`;
 
     try {
       await Share.share({
@@ -218,23 +289,37 @@ export default function HomeScreen() {
       {/* Search Input & Dropdown */}
       <View style={styles.searchSection}>
         <View style={styles.inputContainer}>
-          <TextInput
-            style={styles.input}
-            placeholder="Search app (e.g., Spotify, TikTok) or paste URL..."
-            placeholderTextColor="#b0b0b0"
-            value={searchQuery}
-            onChangeText={(text) => {
-              isSelectingRef.current = false;
-              setSearchQuery(text);
-              setSelectedUrl(text);
+          <View style={styles.inputWrapper}>
+            <TextInput
+              style={styles.input}
+              placeholder="Search app (e.g., Spotify, TikTok) or paste URL..."
+              placeholderTextColor="#b0b0b0"
+              value={searchQuery}
+              onChangeText={(text) => {
+                isSelectingRef.current = false;
+                setSearchQuery(text);
+                setSelectedUrl(text);
 
-              if (text.trim().length < 2) {
-                setShowDropdown(false);
-                setSearchResults([]);
-              }
-            }}
-            autoCapitalize="none"
-          />
+                if (text.trim().length < 2) {
+                  setShowDropdown(false);
+                  setSearchResults([]);
+                }
+              }}
+              onSubmitEditing={() => analyzePolicy()}
+              returnKeyType="search"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            {searchQuery.length > 0 && !loading && (
+              <TouchableOpacity
+                style={styles.clearButton}
+                onPress={clearInput}
+                accessibilityLabel="Clear search"
+              >
+                <Text style={styles.clearButtonText}>×</Text>
+              </TouchableOpacity>
+            )}
+          </View>
           <TouchableOpacity
             style={styles.button}
             onPress={() => analyzePolicy()}
@@ -248,7 +333,7 @@ export default function HomeScreen() {
           <View style={styles.searchingIndicator}>
             <ActivityIndicator size="small" color="#0066cc" />
             <Text style={{ color: '#b0b0b0', marginLeft: 8, fontSize: 12 }}>
-              Searching App Store...
+              Searching App Stores...
             </Text>
           </View>
         )}
@@ -258,11 +343,15 @@ export default function HomeScreen() {
           <View style={styles.dropdown}>
             {searchResults.map((item) => (
               <TouchableOpacity
-                key={item.id}
+                key={String(item.id)}
                 style={styles.dropdownItem}
                 onPress={() => selectApp(item)}
               >
-                <Image source={{ uri: item.icon }} style={styles.appIcon} />
+                {item.icon ? (
+                  <Image source={{ uri: item.icon }} style={styles.appIcon} />
+                ) : (
+                  <View style={[styles.appIcon, styles.appIconFallback]} />
+                )}
                 <View style={{ flex: 1, justifyContent: 'center' }}>
                   <Text style={styles.appNameText} numberOfLines={1}>
                     {item.name}
@@ -281,7 +370,11 @@ export default function HomeScreen() {
       {loading && (
         <View style={styles.loadingCard}>
           <ActivityIndicator size="large" color="#0066cc" />
-          <Text style={styles.loadingText}>Scraping privacy policy and performing AI analysis...</Text>
+          <Text style={styles.loadingText}>
+            {slowNotice
+              ? 'Still working — waking up server or analyzing a long privacy policy...'
+              : 'Scraping privacy policy and performing AI analysis...'}
+          </Text>
         </View>
       )}
 
@@ -295,29 +388,66 @@ export default function HomeScreen() {
               <Text style={styles.appName} numberOfLines={2}>
                 {result.appName}
               </Text>
-              {result.scannedAt && (
-                <Text style={{ color: '#b0b0b0', fontSize: 11, marginTop: 4 }}>
-                  Scanned at {result.scannedAt}
-                </Text>
-              )}
+              <View style={styles.metaRow}>
+                {result.source ? (
+                  <View style={styles.sourcePill}>
+                    <Text style={styles.sourcePillText}>
+                      {result.source === 'cache' ? '⚡ Cached' : '✨ Live Scan'}
+                    </Text>
+                  </View>
+                ) : null}
+                {result.scannedAt ? (
+                  <Text style={styles.metaText}>{formatScanTimestamp(result.scannedAt)}</Text>
+                ) : null}
+              </View>
+              {result.effectiveDate ? (
+                <Text style={styles.effectiveDate}>Policy effective: {result.effectiveDate}</Text>
+              ) : null}
+              {result.sourceUrl ? (
+                <TouchableOpacity
+                  onPress={() => openOfficialPolicy(result.sourceUrl!)}
+                  style={{ marginTop: 6, alignSelf: 'flex-start' }}
+                >
+                  <Text style={styles.sourceLinkText}>View Official Policy ↗</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
 
-            <ScoreRing score={result.privacyScore} size={90} strokeWidth={8} />
+            <ScoreRing score={liveScore} size={90} strokeWidth={8} />
           </View>
 
           <Text style={styles.sectionTitle}>Summary</Text>
           <Text style={styles.bodyText}>{result.summary}</Text>
 
-          {result.violations && result.violations.length > 0 && (
+          {violationCount > 0 && (
             <>
               <Text style={[styles.sectionTitle, { color: '#ef5350' }]}>
-                Boundary Violations ({result.violations.length})
+                Boundary Violations ({violationCount})
               </Text>
-              {result.violations.map((v, i) => (
-                <Text key={i} style={styles.violationItem}>
-                  • {v}
-                </Text>
-              ))}
+              {result.facts
+                ? violationDetails.map((v) => {
+                    const badge = SEVERITY_BADGE_COLORS[v.severity] || SEVERITY_BADGE_COLORS.medium;
+                    return (
+                      <View key={v.factKey} style={styles.violationCard}>
+                        <View style={styles.violationTopRow}>
+                          <Text style={styles.violationTitle}>• {v.message}</Text>
+                          <View style={[styles.severityPill, { backgroundColor: badge.bg }]}>
+                            <Text style={[styles.severityPillText, { color: badge.text }]}>
+                              {v.severity.toUpperCase()}
+                            </Text>
+                          </View>
+                        </View>
+                        {v.evidence ? (
+                          <Text style={styles.evidenceQuote}>“{v.evidence}”</Text>
+                        ) : null}
+                      </View>
+                    );
+                  })
+                : fallbackViolations.map((v, i) => (
+                    <Text key={i} style={styles.violationItem}>
+                      • {v}
+                    </Text>
+                  ))}
             </>
           )}
 
@@ -357,17 +487,26 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 12, marginTop: 1, color: '#b0b0b0' },
   searchSection: { width: '100%', maxWidth: 500, position: 'relative', zIndex: 10, marginBottom: 20 },
   inputContainer: { flexDirection: 'row', width: '100%' },
-  input: {
+  inputWrapper: {
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
     height: 48,
     borderWidth: 1,
     borderRadius: 8,
-    paddingHorizontal: 12,
-    fontSize: 14,
     backgroundColor: '#1e1e1e',
-    color: '#ffffff',
     borderColor: '#333333',
   },
+  input: {
+    flex: 1,
+    height: '100%',
+    paddingLeft: 12,
+    paddingRight: 6,
+    fontSize: 14,
+    color: '#ffffff',
+  },
+  clearButton: { paddingHorizontal: 10, justifyContent: 'center', alignItems: 'center', height: '100%' },
+  clearButtonText: { color: '#999999', fontSize: 20, lineHeight: 22 },
   button: { backgroundColor: '#0066cc', paddingHorizontal: 20, justifyContent: 'center', borderRadius: 8, marginLeft: 8 },
   buttonText: { color: '#fff', fontWeight: 'bold' },
   searchingIndicator: { flexDirection: 'row', alignItems: 'center', marginTop: 8 },
@@ -386,6 +525,7 @@ const styles = StyleSheet.create({
   },
   dropdownItem: { flexDirection: 'row', alignItems: 'center', padding: 10, borderBottomWidth: 1, borderBottomColor: '#333333' },
   appIcon: { width: 36, height: 36, borderRadius: 8, marginRight: 12 },
+  appIconFallback: { backgroundColor: '#2c2c2c' },
   appNameText: { fontWeight: 'bold', fontSize: 14, color: '#ffffff' },
   loadingCard: {
     width: '100%',
@@ -418,15 +558,50 @@ const styles = StyleSheet.create({
   cardHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     marginBottom: 16,
     paddingBottom: 16,
     borderBottomWidth: 1,
     borderBottomColor: '#333333',
   },
   appName: { fontSize: 20, fontWeight: 'bold', color: '#ffffff' },
+  metaRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 6 },
+  sourcePill: {
+    backgroundColor: 'rgba(0, 102, 204, 0.18)',
+    borderColor: 'rgba(77, 163, 255, 0.35)',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  sourcePillText: { color: '#8ab4f8', fontSize: 10, fontWeight: '600' },
+  metaText: { color: '#b0b0b0', fontSize: 11 },
+  effectiveDate: { color: '#b0b0b0', fontSize: 11, marginTop: 6 },
+  sourceLinkText: { color: '#4da3ff', fontSize: 12, fontWeight: '600' },
   sectionTitle: { fontSize: 15, fontWeight: 'bold', marginTop: 14, marginBottom: 6, color: '#ffffff' },
   bodyText: { fontSize: 14, lineHeight: 20, color: '#b0b0b0' },
+  violationCard: {
+    marginTop: 6,
+    padding: 10,
+    borderRadius: 8,
+    backgroundColor: 'rgba(239, 83, 80, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(239, 83, 80, 0.25)',
+  },
+  violationTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 },
+  violationTitle: { flex: 1, fontSize: 13, color: '#ef5350', fontWeight: '600', lineHeight: 18 },
+  severityPill: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },
+  severityPillText: { fontSize: 10, fontWeight: 'bold' },
+  evidenceQuote: {
+    marginTop: 6,
+    fontSize: 12,
+    lineHeight: 17,
+    fontStyle: 'italic',
+    color: '#d0d0d0',
+    borderLeftWidth: 2,
+    borderLeftColor: 'rgba(239, 83, 80, 0.5)',
+    paddingLeft: 8,
+  },
   violationItem: { fontSize: 13, color: '#ef5350', fontWeight: '600', marginTop: 4, lineHeight: 18 },
   flagItem: { fontSize: 13, marginTop: 4, lineHeight: 18, color: '#b0b0b0' },
   shareButton: {
